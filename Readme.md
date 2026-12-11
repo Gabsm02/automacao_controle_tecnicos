@@ -38,9 +38,11 @@ O projeto possui duas etapas principais:
 
 O script principal lê as bases:
 
-- `BASE TOA.xlsx`
-- `BASE ETA.xlsx`
+- Todas as planilhas `.xlsx` da pasta `TOA/`
+- Todas as planilhas `.xlsx` da pasta `ETA/`
 - `tbDEPARA.xlsx`
+
+As planilhas podem ter qualquer nome. Linhas idênticas em mais de uma planilha entram uma vez só. Se alguma planilha estiver com problema, o script informa qual é e não altera a `Base_Final.xlsx`.
 
 Os dados são tratados e consolidados no arquivo:
 
@@ -48,7 +50,7 @@ Os dados são tratados e consolidados no arquivo:
 
 Durante o processamento, o sistema:
 
-1. Lê as bases TOA e ETA
+1. Lê todas as planilhas das pastas TOA e ETA
 2. Seleciona somente as colunas necessárias
 3. Padroniza os nomes das colunas
 4. Converte as datas
@@ -62,6 +64,23 @@ Durante o processamento, o sistema:
    - Supervisor
    - CLASSIFICACAO
 11. Gera/atualiza `Base_Final.xlsx`
+
+As regras de tratamento ficam em `processamento.py` e são as mesmas para o `index.py` e para a página **Atualizar Base** do Streamlit.
+
+Ao adicionar uma base, os registros já existentes **da mesma origem nas mesmas datas** são substituídos pelos novos. Assim, enviar a mesma base duas vezes (ou uma versão corrigida) não duplica os dados.
+
+### Atualizando pelo Streamlit
+
+Qualquer pessoa com acesso ao dashboard pode atualizar a base, sem rodar o `index.py`:
+
+1. Abra a página **Atualizar Base** no menu lateral
+2. Escolha a origem (**TOA** ou **ETA**)
+3. Envie o arquivo `.xlsx` exportado
+4. Confira o resumo (registros, técnicos, período) e clique em **Processar e salvar**
+
+A página mostra os recursos que não estão na `tbDEPARA` e os tipos não mapeados, guarda um backup da versão anterior em `backups/` (últimas 10) e permite baixar a `Base_Final.xlsx` atualizada.
+
+> A gravação só é permanente se o Streamlit rodar em uma máquina com disco fixo (PC ou servidor da equipe). No Streamlit Community Cloud o disco é temporário e a base volta à versão do GitHub quando o app reinicia.
 
 ---
 
@@ -150,12 +169,17 @@ Isso permite acompanhar a distribuição diária das atividades dentro de cada c
 automacao_controle_tecnicos/
 │
 ├── index.py
+├── processamento.py
 ├── dashboard.py
+├── pages/
+│   └── 1_Atualizar_Base.py
 ├── requirements.txt
 ├── README.md
 │
-├── BASE TOA.xlsx
-├── BASE ETA.xlsx
+├── TOA/
+│   └── (planilhas .xlsx do TOA)
+├── ETA/
+│   └── (planilhas .xlsx do ETA)
 ├── tbDEPARA.xlsx
 ├── Base_Final.xlsx
 ├── Caderno B2B_tempo.xlsx
