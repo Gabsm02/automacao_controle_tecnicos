@@ -246,7 +246,7 @@ def converter_data(serie):
 def _nome_aba(arquivo, aba_preferida):
 
     # Usa a aba esperada; se não existir, usa a primeira aba do arquivo.
-    abas = pd.ExcelFile(arquivo).sheet_names
+    abas = pd.ExcelFile(arquivo, engine="openpyxl").sheet_names
 
     if hasattr(arquivo, "seek"):
         arquivo.seek(0)
@@ -264,7 +264,9 @@ def ler_base_origem(arquivo):
 
     aba = _nome_aba(arquivo, ABA_ORIGEM)
 
-    df = pd.read_excel(arquivo, sheet_name=aba)
+    # O export do TOA/ETA guarda o workbook.xml na raiz do .xlsx e o pandas
+    # não o reconhece como Excel sozinho; por isso o engine é explícito.
+    df = pd.read_excel(arquivo, sheet_name=aba, engine="openpyxl")
 
     df.columns = df.columns.astype(str).str.strip()
 

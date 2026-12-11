@@ -221,7 +221,16 @@ def carregar_forca_trabalho(versao):
         engine="openpyxl",
     )
 
-    df.columns = df.columns.astype(str).str.strip()
+    # Parte dos cabeçalhos é data de verdade no Excel e parte é texto
+    # ("01/10/2026"); todos ficam como texto DD/MM/AAAA.
+    df.columns = [
+        (
+            coluna.strftime("%d/%m/%Y")
+            if isinstance(coluna, datetime)
+            else str(coluna).strip()
+        )
+        for coluna in df.columns
+    ]
 
     return df
 
@@ -755,7 +764,8 @@ total_registros = len(df)
 total_tecnicos = df.loc[df["Recurso"] != "", "Recurso"].nunique()
 
 
-df_concluidos = df[df["Status"].str.contains("conclu", case=False, na=False)]
+# Comparação exata: "Não Concluída" também contém "conclu".
+df_concluidos = df[df["Status"].apply(normalizar_nome).eq("CONCLUIDA")]
 
 
 total_concluidos = len(df_concluidos)
