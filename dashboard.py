@@ -1,7 +1,9 @@
+import glob
 import os
 import re
 from datetime import datetime
 
+import openpyxl
 import pandas as pd
 import streamlit as st
 import plotly.express as px
@@ -54,6 +56,18 @@ CORES_PRESENCA = {
     "FOLGA": ("#F3F4F6", "#4B5563", "#9CA3AF"),
     "FÉRIAS": ("#DBEAFE", "#1E40AF", "#3B82F6"),
     "ATESTADO": ("#FEE2E2", "#991B1B", "#DC2626"),
+    "TREINAMENTO": ("#CFFAFE", "#155E75", "#06B6D4"),
+}
+
+
+# Grafias diferentes do mesmo status nas planilhas de produção
+STATUS_PRESENCA = {
+    "SOBREAVISO": "SOBRE AVISO",
+    "FÉRIA": "FÉRIAS",
+    "FPLGA": "FOLGA",
+    "DAYOFF": "DAY OFF",
+    "DAY OF": "DAY OFF",
+    "LICENÇA LUTO": "LUTO",
 }
 
 
@@ -157,7 +171,8 @@ st.caption(
 # =========================================================
 
 arquivo = "Base_Final.xlsx"
-ARQUIVO_FORCA_TRABALHO = "PRODUÇÃO B2B-OUTUBRO.xlsx"
+# Todas as planilhas de produção da pasta são lidas (uma ou mais por mês)
+PADRAO_PRODUCAO = "PRODUÇÃO B2B-*.xlsx"
 ARQUIVO_CADERNO = "Caderno B2B_tempo.xlsx"
 
 
@@ -169,6 +184,14 @@ def versao_arquivo(caminho):
         return os.path.getmtime(caminho)
     except OSError:
         return None
+
+
+def versao_producao():
+
+    return tuple(
+        (caminho, versao_arquivo(caminho))
+        for caminho in sorted(glob.glob(PADRAO_PRODUCAO))
+    )
 
 
 # Metas financeiras por coordenador, indexadas pelo primeiro nome normalizado.
@@ -209,30 +232,6 @@ except Exception as erro:
     st.error(f"Erro ao carregar a base: {erro}")
 
     st.stop()
-
-
-@st.cache_data
-def carregar_forca_trabalho(versao):
-
-    df = pd.read_excel(
-        ARQUIVO_FORCA_TRABALHO,
-        sheet_name="FORÇA DE TRABALHO",
-        header=13,
-        engine="openpyxl",
-    )
-
-    # Parte dos cabeçalhos é data de verdade no Excel e parte é texto
-    # ("01/10/2026"); todos ficam como texto DD/MM/AAAA.
-    df.columns = [
-        (
-            coluna.strftime("%d/%m/%Y")
-            if isinstance(coluna, datetime)
-            else str(coluna).strip()
-        )
-        for coluna in df.columns
-    ]
-
-    return df
 
 
 def normalizar_nome(texto):
@@ -285,65 +284,144 @@ def carregar_caderno(versao):
     )
 
 
-@st.cache_data
-def carregar_presenca(versao):
+def data_cabecalho(valor):
 
-    # Converte a matriz Nome x Data da força de trabalho em uma linha
-    # por técnico e dia. Alguns cabeçalhos vêm como "07/10/20262",
-    # por isso a data é extraída por expressão regular.
-    df = carregar_forca_trabalho(versao)
+    # Parte dos cabeçalhos é data de verdade no Excel e parte é texto,
+    # às vezes com sobra no final ("07/10/20262").
+    if isinstance(valor, datetime):
+        return pd.Timestamp(valor).normalize()
 
-    df = df[df["Nome"].notna()].copy()
+    encontrado = re.match(r"\s*(\d{2}/\d{2}/\d{4})", str(valor))
 
-    colunas_data = {}
+    if encontrado:
+        return pd.to_datetime(encontrado.group(1), format="%d/%m/%Y", errors="coerce")
 
-    for coluna in df.columns:
+    return pd.NaT
 
-        if isinstance(coluna, datetime):
 
-            colunas_data[coluna] = pd.Timestamp(coluna).normalize()
+def ler_grade_presenca(aba):
+    """Lê a matriz Nome x Data de uma aba, ou None se a aba não for uma.
 
+    O nome da aba e a linha do cabeçalho mudam de um mês para outro; por
+    isso a grade é reconhecida pelas colunas "Nome" e "RESUMO CARGO"
+    seguidas de datas.
+    """
+
+    # Limite de colunas: há abas com formatação até o fim da planilha.
+    linhas = aba.iter_rows(max_col=100, values_only=True)
+
+    for numero, cabecalho in enumerate(linhas, start=1):
+
+        titulos = [str(valor).strip() for valor in cabecalho]
+
+        if "Nome" in titulos and "RESUMO CARGO" in titulos:
+            break
+
+        if numero >= 30:
+            return None
+
+    else:
+
+        return None
+
+    coluna_nome = titulos.index("Nome")
+
+    datas = {
+        posicao: data
+        for posicao, data in enumerate(map(data_cabecalho, cabecalho))
+        if pd.notna(data)
+    }
+
+    if not datas:
+        return None
+
+    # Em "15/10/20270" o ano digitado não é confiável (seria lido como 2027);
+    # nesses cabeçalhos vale o ano que predomina na grade.
+    ano = pd.Series([data.year for data in datas.values()]).mode()[0]
+
+    datas = {
+        posicao: (
+            data.replace(year=int(ano))
+            if re.match(r"\d{2}/\d{2}/\d{5}", titulos[posicao])
+            else data
+        )
+        for posicao, data in datas.items()
+    }
+
+    registros = []
+
+    for linha in linhas:
+
+        nome = str(linha[coluna_nome] or "").strip()
+
+        if not nome:
             continue
 
-        encontrado = re.search(r"\d{2}/\d{2}/\d{4}", str(coluna))
+        for posicao, data in datas.items():
 
-        if encontrado:
+            status = str(linha[posicao] or "").strip().upper()
 
-            colunas_data[coluna] = pd.to_datetime(
-                encontrado.group(), format="%d/%m/%Y"
-            )
+            registros.append((nome, data, STATUS_PRESENCA.get(status, status)))
 
-    presenca = df.melt(
-        id_vars=["Nome"],
-        value_vars=list(colunas_data),
-        var_name="Coluna",
-        value_name="Presença",
-    )
+    return pd.DataFrame(registros, columns=["Nome", "Data", "Presença"])
 
-    presenca["Data"] = presenca["Coluna"].map(colunas_data)
-    presenca["Presença"] = (
-        presenca["Presença"].fillna("").astype(str).str.strip().str.upper()
-    )
+
+@st.cache_data
+def carregar_presenca(versoes):
+
+    # Uma linha por técnico e dia, juntando os meses de todas as planilhas.
+    grades = []
+
+    for caminho, _ in versoes:
+
+        planilha = openpyxl.load_workbook(caminho, read_only=True, data_only=True)
+
+        try:
+
+            encontradas = [
+                grade
+                for grade in map(ler_grade_presenca, planilha.worksheets)
+                if grade is not None and not grade.empty
+            ]
+
+        finally:
+
+            planilha.close()
+
+        if not encontradas:
+            raise ValueError(f"nenhuma aba com técnicos e datas em '{caminho}'")
+
+        grades.extend(encontradas)
+
+    if not grades:
+        raise ValueError(f"nenhuma planilha '{PADRAO_PRODUCAO}' foi encontrada")
+
+    # Se o mesmo dia estiver em mais de uma grade, vale o status preenchido
+    # na grade do mês mais recente.
+    grades.sort(key=lambda grade: grade["Data"].max())
+
+    presenca = pd.concat(grades, ignore_index=True)
+
     presenca["CHAVE"] = presenca["Nome"].apply(normalizar_nome)
 
-    return presenca[["CHAVE", "Nome", "Data", "Presença"]]
+    presenca["_preenchido"] = presenca["Presença"] != ""
+
+    presenca = presenca.sort_values("_preenchido", kind="stable").drop_duplicates(
+        ["CHAVE", "Data"], keep="last"
+    )
+
+    return presenca[["CHAVE", "Nome", "Data", "Presença"]].reset_index(drop=True)
 
 
-forca_trabalho = carregar_forca_trabalho(versao_arquivo(ARQUIVO_FORCA_TRABALHO)).copy()
+try:
 
-forca_trabalho["CHAVE"] = forca_trabalho["Nome"].apply(normalizar_nome)
+    presenca_producao = carregar_presenca(versao_producao())
 
-colunas_datas = [coluna for coluna in forca_trabalho.columns if "/" in str(coluna)]
+except Exception as erro:
 
-forca_trabalho["Dias Trabalhados"] = (
-    forca_trabalho[colunas_datas]
-    .astype(str)
-    .apply(lambda coluna: coluna.str.upper().str.strip())
-    .eq("ATIVO")
-    .sum(axis=1)
-)
+    st.error(f"Erro ao carregar a presença da produção B2B: {erro}")
 
-dias_trabalhados = forca_trabalho[["CHAVE", "Dias Trabalhados"]].copy()
+    st.stop()
 
 
 # =========================================================
@@ -454,7 +532,7 @@ cadastro_tecnicos = (
     .first()
 )
 
-presenca = carregar_presenca(versao_arquivo(ARQUIVO_FORCA_TRABALHO)).merge(
+presenca = presenca_producao.merge(
     cadastro_tecnicos, left_on="CHAVE", right_index=True, how="left"
 )
 
@@ -875,7 +953,7 @@ with col8:
         "🙋 Presença (força de trabalho)",
         f"{taxa_presenca:.1f}%",
         help="Dias com status ATIVO sobre o total de dias registrados "
-        "na aba FORÇA DE TRABALHO, dentro dos filtros selecionados.",
+        "nas planilhas PRODUÇÃO B2B, dentro dos filtros selecionados.",
     )
 
 
@@ -1413,11 +1491,15 @@ if not df_produtividade.empty:
     # INTERSECAO: BASE FINAL X FORCA DE TRABALHO
     # =====================================================
 
-    chaves_forca = set(
-        forca_trabalho.loc[forca_trabalho["CHAVE"] != "", "CHAVE"]
-        .dropna()
-        .astype(str)
-        .tolist()
+    chaves_forca = set(presenca["CHAVE"])
+
+    # Dias ATIVO dentro dos filtros, para comparar com as atividades do
+    # mesmo período.
+    dias_trabalhados = (
+        df_presenca[df_presenca["Presença"] == "ATIVO"]
+        .groupby("CHAVE")
+        .size()
+        .reset_index(name="Dias Trabalhados")
     )
 
     df_produtividade_media = df_produtividade.copy()
@@ -1778,8 +1860,8 @@ st.divider()
 st.subheader("🗓️ Presença Diária")
 
 st.caption(
-    "Status diário de cada técnico conforme a aba FORÇA DE TRABALHO da "
-    "PRODUÇÃO B2B-OUTUBRO.xlsx. Quando o técnico pontuou no dia, a "
+    "Status diário de cada técnico conforme as planilhas "
+    "PRODUÇÃO B2B de cada mês. Quando o técnico pontuou no dia, a "
     "pontuação aparece ao lado do status."
 )
 
@@ -1832,7 +1914,11 @@ if not df_presenca_validos.empty:
         category_orders={"Presença": ordem_presenca},
     )
 
-    fig_presenca.update_xaxes(tickformat="%d/%m", dtick=86400000)
+    fig_presenca.update_xaxes(tickformat="%d/%m")
+
+    # Um rótulo por dia só cabe em períodos de até um mês.
+    if resumo_presenca["Data"].nunique() <= 31:
+        fig_presenca.update_xaxes(dtick=86400000)
 
     fig_presenca.update_layout(
         xaxis_title="Data",

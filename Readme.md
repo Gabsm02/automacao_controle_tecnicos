@@ -139,7 +139,9 @@ A pontuação e o valor de cada atividade vêm da aba `Planilha1` do arquivo `Ca
 
 ## 🗓️ Presença Diária
 
-A presença vem da aba `FORÇA DE TRABALHO` do arquivo `PRODUÇÃO B2B-OUTUBRO.xlsx`.
+A presença vem de todos os arquivos `PRODUÇÃO B2B-*.xlsx` da pasta do projeto. Para incluir um novo mês, basta colocar a planilha na pasta (por exemplo, `PRODUÇÃO B2B-JANEIRO.xlsx`).
+
+O nome da aba pode variar: o painel usa toda aba que tenha as colunas `RESUMO CARGO` e `Nome` e uma coluna por data.
 
 O painel mostra a quantidade de técnicos por status em cada dia (ATIVO, FOLGA, FÉRIAS, ATESTADO, SOBRE AVISO, BH) e uma matriz técnico x data com o status do dia e a pontuação obtida.
 
@@ -183,4 +185,4 @@ automacao_controle_tecnicos/
 ├── tbDEPARA.xlsx
 ├── Base_Final.xlsx
 ├── Caderno B2B_tempo.xlsx
-└── PRODUÇÃO B2B-OUTUBRO.xlsx
+└── PRODUÇÃO B2B-*.xlsx (uma ou mais por mês)
